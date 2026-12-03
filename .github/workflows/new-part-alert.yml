@@ -1,0 +1,59 @@
+name: New part alert
+
+on:
+  schedule:
+    - cron: "17 14 * * *"   # every day at 9:17am Boston time (10:17am in summer)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = normal run, dry = show what would send, draft = save a preview draft in Buttondown"
+        required: true
+        default: dry
+        type: choice
+        options: [check, dry, draft]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mailer
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests beautifulsoup4
+
+      - name: Check site and send alert
+        env:
+          BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
+          MODE: ${{ inputs.mode || 'check' }}
+        run: python mailer.py
+
+      - name: Save what's been sent
+        run: |
+          git config user.name "behindtheprice-mailer"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Record sent alerts"
+            git push
+          fi
+
+      - name: Keep the daily schedule alive
+        # GitHub pauses scheduled workflows after 60 days with no commits.
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            date -u +%F > keepalive.txt
+            git add keepalive.txt
+            git commit -m "Keepalive"
+            git push
+          fi
