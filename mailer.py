@@ -20,12 +20,23 @@ Modes (env MODE):
 
 import json
 import os
+import socket
 import sys
+import time
+from datetime import date
 from pathlib import Path
 from urllib.parse import urljoin
 
 import requests
+import urllib3.util.connection
 from bs4 import BeautifulSoup
+
+# GitHub's runners have no IPv6 route; force IPv4 so a site's IPv6 address
+# can't cause "Network is unreachable".
+urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET
+
+RETRY_WAITS = [30, 90, 180]  # seconds between attempts when the site can't be reached
+FAIL_AFTER_DAYS = 3          # only fail the run (and email you) after this many days unreachable
 
 SITE = os.environ.get("SITE_URL", "https://behindtheprice.media").rstrip("/") + "/"
 API = "https://api.buttondown.com/v1/emails"
@@ -35,10 +46,25 @@ MAX_NEW_AT_ONCE = 2  # more than this looks like a site restructure, not a relea
 UA = {"User-Agent": "behindtheprice-mailer (+https://behindtheprice.media)"}
 
 
+class SiteUnreachable(Exception):
+    pass
+
+
 def fetch(url: str) -> BeautifulSoup:
-    r = requests.get(url, headers=UA, timeout=30)
-    r.raise_for_status()
-    return BeautifulSoup(r.text, "html.parser")
+    for attempt, wait in enumerate([0] + RETRY_WAITS):
+        if wait:
+            print(f"Couldn't reach the site; retrying in {wait}s (attempt {attempt + 1})")
+            time.sleep(wait)
+        try:
+            r = requests.get(url, headers=UA, timeout=30)
+            if r.status_code >= 500:
+                last = f"HTTP {r.status_code}"
+                continue
+            r.raise_for_status()
+            return BeautifulSoup(r.text, "html.parser")
+        except (requests.ConnectionError, requests.Timeout) as e:
+            last = str(e)
+    raise SiteUnreachable(f"{url}: {last}")
 
 
 def series_urls() -> list[str]:
@@ -133,7 +159,22 @@ def load_state() -> dict:
 
 def main() -> None:
     mode = os.environ.get("MODE", "check")
-    parts = [p for url in series_urls() for p in live_parts(url)]
+    state = load_state()
+    try:
+        parts = [p for url in series_urls() for p in live_parts(url)]
+    except SiteUnreachable as e:
+        since = state.get("unreachable_since") or date.today().isoformat()
+        days = (date.today() - date.fromisoformat(since)).days
+        print(f"Site unreachable after retries ({e}). Down since {since}. Sent nothing.")
+        if mode == "check" and "unreachable_since" not in state:
+            state["unreachable_since"] = since
+            STATE_FILE.write_text(json.dumps(state, indent=2) + "\n")
+        if days >= FAIL_AFTER_DAYS:
+            sys.exit(f"behindtheprice.media has been unreachable for {days} days. Check the site.")
+        print("Probably a temporary network blip; will try again tomorrow.")
+        return
+    if state.pop("unreachable_since", None) and mode == "check":
+        STATE_FILE.write_text(json.dumps(state, indent=2) + "\n")
     print(f"Found {len(parts)} live part(s): " + ", ".join(p["key"] for p in parts))
     if not parts:
         sys.exit("Found no live parts. The site may be down or its layout changed. Sent nothing.")
@@ -143,7 +184,6 @@ def main() -> None:
         send("[PREVIEW] " + subject, body, "draft")
         return
 
-    state = load_state()
     new = [p for p in parts if p["key"] not in state["seen"]]
 
     if not state["initialized"]:
