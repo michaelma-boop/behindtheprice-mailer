@@ -157,8 +157,26 @@ def load_state() -> dict:
     return {"initialized": False, "seen": []}
 
 
+def stats() -> None:
+    """Print subscriber counts only (the repo's logs are public: no addresses)."""
+    key = os.environ.get("BUTTONDOWN_API_KEY")
+    if not key:
+        sys.exit("BUTTONDOWN_API_KEY secret is not set. See README.")
+    headers = {"Authorization": f"Token {key}"}
+    url = "https://api.buttondown.com/v1/subscribers"
+    for label, params in [("All subscribers", {}),
+                          ("Confirmed (receive emails)", {"type": "regular"}),
+                          ("Signed up, not confirmed yet", {"type": "unactivated"}),
+                          ("Unsubscribed", {"type": "unsubscribed"})]:
+        r = requests.get(url, headers=headers, timeout=30, params={**params, "page_size": 1})
+        print(f"{label}: {r.json().get('count', '?') if r.ok else f'error {r.status_code}'}")
+
+
 def main() -> None:
     mode = os.environ.get("MODE", "check")
+    if mode == "stats":
+        stats()
+        return
     state = load_state()
     try:
         parts = [p for url in series_urls() for p in live_parts(url)]

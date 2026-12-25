@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "check = normal run, dry = show what would send, draft = save a preview draft in Buttondown"
+        description: "check = normal run, dry = show what would send, draft = save a preview draft in Buttondown, stats = subscriber counts"
         required: true
         default: dry
         type: choice
-        options: [check, dry, draft]
+        options: [check, dry, draft, stats]
 
 permissions:
   contents: write

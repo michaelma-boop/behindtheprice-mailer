@@ -33,6 +33,7 @@ site the way you already do, and the email goes out at the next daily check.
 
 ## Common tasks
 
+- **See how many subscribers you have:** Actions → Run workflow → `stats` (counts only, no addresses).
 - **Check what would be sent right now:** Actions → Run workflow → `dry`.
 - **Send right now instead of waiting for tomorrow:** Run workflow → `check`.
 - **After a site redesign (reset):** edit `state.json` on GitHub so `seen`
